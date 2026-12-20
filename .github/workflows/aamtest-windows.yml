@@ -1,0 +1,90 @@
+name: "aamtest on Windows: UIA wrapper before/after"
+
+# experiment. Runs core-aam role/ and attribute/ aamtests in ONE wpt run per job,
+# in Chrome and Edge, with uia_wrapper.py from upstream ("before") and with the per-thread COM fix ("after").
+
+permissions: {}
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so run on pushes to this branch.
+  push:
+    branches:
+      - ci-aamtest-windows
+  workflow_dispatch:
+
+jobs:
+  aamtest:
+    if: github.repository != 'web-platform-tests/wpt'
+    name: ${{ matrix.product }} ${{ matrix.variant }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [chrome, edge]
+        variant: [before, after]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Use upstream uia_wrapper.py (before)
+        if: matrix.variant == 'before'
+        run: |
+          # HEAD = this workflow, HEAD~1 = the per-thread fix, HEAD~2 = upstream.
+          git checkout HEAD~2 -- core-aam/aamtests/support/uia_wrapper.py
+          git status --short
+
+      - name: System and browser info
+        run: |
+          Get-ComputerInfo -Property OsName, OsVersion, OsBuildNumber, WindowsInstallationType | Format-List
+          python --version
+          (Get-Item "C:\Program Files\Google\Chrome\Application\chrome.exe").VersionInfo.ProductVersion
+          (Get-Item "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").VersionInfo.ProductVersion
+          "CHROMEWEBDRIVER=$env:CHROMEWEBDRIVER"
+          "EDGEWEBDRIVER=$env:EDGEWEBDRIVER"
+          git log --oneline -3
+          Get-FileHash core-aam/aamtests/support/uia_wrapper.py
+
+      - name: Run aamtests (one wpt run)
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          if ("${{ matrix.product }}" -eq "chrome") {
+            $binary = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+            $driver = Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe"
+          } else {
+            $binary = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+            $driver = Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe"
+          }
+          python ./wpt run --yes --no-headless --processes 1 --channel stable `
+            --test-types=aamtest --no-enable-webtransport-h3 `
+            --binary="$binary" --webdriver-binary="$driver" `
+            --log-wptreport=out/report.json --log-mach=out/run.log --log-mach-level=info `
+            ${{ matrix.product }} core-aam/aamtests/role/ core-aam/aamtests/attribute/ *> out/console.txt
+          "wpt exit code: $LASTEXITCODE" | Tee-Object -FilePath out/exit.txt
+          exit 0
+
+      - name: Summary
+        if: always()
+        run: |
+          $log = "out/run.log"
+          $starts = (Select-String -Path $log -Pattern "TEST_START").Count
+          $ends = (Select-String -Path $log -Pattern "TEST_END").Count
+          $crit = (Select-String -Path $log -Pattern "CRITICAL").Count
+          $av = (Select-String -Path out/console.txt -Pattern "access violation").Count
+          $s = "${{ matrix.product }} ${{ matrix.variant }}: TEST_START=$starts TEST_END=$ends CRITICAL=$crit access_violation=$av"
+          $s
+          $s >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: aamtest-${{ matrix.product }}-${{ matrix.variant }}
+          path: out/
