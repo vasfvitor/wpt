@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - ci-aamtest-windows
+      - ci-aamtest-windows-all
   workflow_dispatch:
 
 jobs:
@@ -28,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 10
           persist-credentials: false
 
       - uses: actions/setup-python@v7
@@ -38,8 +39,10 @@ jobs:
       - name: Use upstream uia_wrapper.py (before)
         if: matrix.variant == 'before'
         run: |
-          # HEAD = this workflow, HEAD~1 = the per-thread fix, HEAD~2 = upstream.
-          git checkout HEAD~2 -- core-aam/aamtests/support/uia_wrapper.py
+          # The newest commit touching uia_wrapper.py is the per-thread fix; its parent has the upstream file.
+          $fix = git rev-list -n 1 HEAD -- core-aam/aamtests/support/uia_wrapper.py
+          git log --oneline -1 $fix
+          git checkout "$fix~1" -- core-aam/aamtests/support/uia_wrapper.py
           git status --short
 
       - name: System and browser info
