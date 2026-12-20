@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any, Optional
 
 import comtypes
@@ -16,9 +17,23 @@ UIA = comtypes.client.GetModule("UIAutomationCore.dll")
 
 # The IUIAutomation entry point, used to obtain the root element, create
 # property conditions, and walk the tree.
-_automation = comtypes.client.CreateObject(
-    UIA.CUIAutomation, interface=UIA.IUIAutomation
-)
+#
+# wptrunner runs each test file in a new thread of the same process, and the
+# object is only valid on the (single-threaded apartment) thread that created
+# it, so COM is initialized and the object created on first use in each thread.
+class _ThreadAutomation(threading.local):
+    obj = None
+
+    def __getattr__(self, name: str) -> Any:
+        if self.obj is None:
+            comtypes.CoInitialize()
+            self.obj = comtypes.client.CreateObject(
+                UIA.CUIAutomation, interface=UIA.IUIAutomation
+            )
+        return getattr(self.obj, name)
+
+
+_automation = _ThreadAutomation()
 
 
 class UiaConstant(int):
