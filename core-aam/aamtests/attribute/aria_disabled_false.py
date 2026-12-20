@@ -23,8 +23,11 @@ def test_atspi(atspi, session, inline):
 #     # Spec:
 #     # State: STATE_SYSTEM_UNAVAILABLE: not exposed
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: IsEnabled: true
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: IsEnabled: true
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.IsEnabled) is True

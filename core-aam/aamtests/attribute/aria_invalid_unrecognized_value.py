@@ -26,8 +26,11 @@ def test_atspi(atspi, session, inline):
 #     # State: IA2_STATE_INVALID_ENTRY
 #     # Text Attribute: invalid:true
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: IsDataValidForForm: false
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: IsDataValidForForm: false
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.IsDataValidForForm) is False

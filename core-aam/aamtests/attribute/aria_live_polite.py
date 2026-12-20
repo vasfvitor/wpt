@@ -31,9 +31,12 @@ def test_atspi(atspi, session, inline):
 #     # Object Attribute: container-live:polite: on all descendants
 #     # See also: Changes to document content or node visibility
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: LiveSetting: "polite"
-#     # See also: Changes to document content or node visibility
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: LiveSetting: "polite"
+    # See also: Changes to document content or node visibility
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.LiveSetting) == 1  # Polite

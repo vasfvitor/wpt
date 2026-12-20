@@ -26,8 +26,11 @@ def test_atspi(atspi, session, inline):
 #     # State: IA2_STATE_VERTICAL
 #     # State: IA2_STATE_HORIZONTAL: not exposed
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: Orientation: vertical
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: Orientation: vertical
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.Orientation) == 2  # Vertical

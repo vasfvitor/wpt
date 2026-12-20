@@ -23,8 +23,11 @@ def test_atspi(atspi, session, inline):
 #     # Spec:
 #     # State: IA2_STATE_REQUIRED
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: IsRequiredForForm: true
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: IsRequiredForForm: true
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.IsRequiredForForm) is True

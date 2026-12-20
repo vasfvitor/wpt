@@ -23,8 +23,11 @@ def test_atspi(atspi, session, inline):
 #     # Spec:
 #     # Property: accKeyboardShortcut: <value>
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: AcceleratorKey: <value>
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: AcceleratorKey: <value>
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.AcceleratorKey) == "Shift+Space"

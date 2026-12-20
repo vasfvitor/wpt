@@ -31,9 +31,12 @@ def test_atspi(atspi, session, inline):
 #     # Object Attribute: container-live:assertive: on all descendants
 #     # See also: Changes to document content or node visibility
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: LiveSetting: "assertive"
-#     # See also: Changes to document content or node visibility
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: LiveSetting: "assertive"
+    # See also: Changes to document content or node visibility
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.LiveSetting) == 2  # Assertive

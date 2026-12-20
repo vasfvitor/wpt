@@ -24,8 +24,11 @@ def test_atspi(atspi, session, inline):
 #     # State: STATE_SYSTEM_UNAVAILABLE
 #     # State: STATE_SYSTEM_UNAVAILABLE: on all descendants with STATE_SYSTEM_FOCUSABLE
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: IsEnabled: false
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: IsEnabled: false
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.IsEnabled) is False

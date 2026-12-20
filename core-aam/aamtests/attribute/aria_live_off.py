@@ -29,8 +29,11 @@ def test_atspi(atspi, session, inline):
 #     # Object Attribute: container-live:off
 #     # Object Attribute: container-live:off: on all descendants
 
-# def test_uia(uia, session, inline):
-#     session.url = inline(TEST_HTML)
-#
-#     # Spec:
-#     # Property: LiveSetting: "off"
+def test_uia(uia, session, inline):
+    session.url = inline(TEST_HTML)
+
+    # Spec:
+    # Property: LiveSetting: "off"
+
+    node = uia.find_node("test", session.url)
+    assert node.GetCurrentPropertyValue(uia.PropertyId.LiveSetting) == 0  # Off
