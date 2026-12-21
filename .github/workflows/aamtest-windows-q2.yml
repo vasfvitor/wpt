@@ -1,0 +1,102 @@
+name: "aamtest on Windows: grid/gridcell/tablist UIA pattern fix before/after"
+
+# Runs core-aam/aamtests/role/{grid,gridcell,tablist}.py in ONE wpt run per job, in Chrome and Edge, with the
+# assertions from upstream ("before") and with the fix ("after"). Nothing else in the checkout changes.
+# thanks Claude
+
+permissions: {}
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so run on pushes to this branch.
+  push:
+    branches:
+      - ci-uia-role-pattern-fixes
+  workflow_dispatch:
+
+jobs:
+  aamtest:
+    if: github.repository != 'web-platform-tests/wpt'
+    name: ${{ matrix.product }} ${{ matrix.variant }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [chrome, edge]
+        variant: [before, after]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Use the upstream assertions (before)
+        if: matrix.variant == 'before'
+        run: |
+          # The newest commit touching tablist.py is the fix; its parent has the upstream files.
+          $fix = git rev-list -n 1 HEAD -- core-aam/aamtests/role/tablist.py
+          git log --oneline -1 $fix
+          git checkout "$fix~1" -- core-aam/aamtests/role/grid.py core-aam/aamtests/role/gridcell.py core-aam/aamtests/role/tablist.py
+          git status --short
+
+      - name: System and browser info
+        run: |
+          Get-ComputerInfo -Property OsName, OsVersion, OsBuildNumber | Format-List
+          python --version
+          (Get-Item "C:\Program Files\Google\Chrome\Application\chrome.exe").VersionInfo.ProductVersion
+          (Get-Item "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").VersionInfo.ProductVersion
+          git log --oneline -3
+          git diff --stat HEAD
+
+      - name: Run the three tests (one wpt run)
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          if ("${{ matrix.product }}" -eq "chrome") {
+            $binary = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+            $driver = Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe"
+          } else {
+            $binary = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+            $driver = Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe"
+          }
+          python ./wpt run --yes --no-headless --processes 1 --channel stable --no-restart-on-unexpected `
+            --test-types=aamtest --no-enable-webtransport-h3 `
+            --binary="$binary" --webdriver-binary="$driver" `
+            --log-wptreport=out/report.json --log-mach=out/run.log --log-mach-level=info `
+            ${{ matrix.product }} core-aam/aamtests/role/grid.py core-aam/aamtests/role/gridcell.py `
+            core-aam/aamtests/role/tablist.py *> out/console.txt
+          "wpt exit code: $LASTEXITCODE" | Tee-Object -FilePath out/exit.txt
+          exit 0
+
+      - name: Summary
+        if: always()
+        shell: python
+        run: |
+          import json, os
+          label = "${{ matrix.product }} ${{ matrix.variant }}"
+          out = [f"### {label}"]
+          try:
+              report = json.load(open("out/report.json"))
+              out.append(f"- browser: {report.get('run_info', {}).get('browser_version')}")
+              for r in report["results"]:
+                  for s in r["subtests"]:
+                      if s["name"] == "test_uia":
+                          msg = (s.get("message") or "").splitlines()[0][:200] if s.get("message") else ""
+                          out.append(f"- `{r['test']}` test_uia: **{s['status']}** {msg}")
+          except Exception as e:
+              out.append(f"- no report ({e})")
+          text = "\n".join(out)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(text + "\n")
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: aamtest-q2-${{ matrix.product }}-${{ matrix.variant }}
+          path: out/
