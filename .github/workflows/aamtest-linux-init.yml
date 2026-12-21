@@ -1,0 +1,116 @@
+name: "aamtest on Linux: __init__.py fix before/after"
+
+# Runs every aamtest in ONE wpt run per job (as upstream's Taskcluster aamtest job does: one chunk,
+# --no-restart-on-unexpected), in Chrome and Firefox, without the __init__.py files ("before") and with them
+# ("after"). wpt.fyi shows mathml-aam/aamtests/role/link.py as ERROR in Chrome and Firefox on Linux.
+# Environment follows tools/docker/Dockerfile and tools/ci/run_tc.py (Xvfb + fluxbox, dbus session, AT-SPI packages).
+# thanks Claude
+
+permissions: {}
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so run on pushes to this branch.
+  push:
+    branches:
+      - ci-aamtest-init-linux
+  workflow_dispatch:
+
+jobs:
+  aamtest:
+    if: github.repository != 'web-platform-tests/wpt'
+    name: ${{ matrix.product }} ${{ matrix.variant }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [chrome, firefox]
+        variant: [before, after]
+    permissions:
+      contents: read
+    env:
+      DISPLAY: ":99"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Remove the __init__.py files added by the fix (before)
+        if: matrix.variant == 'before'
+        run: |
+          fix=$(git rev-list -n 1 HEAD -- mathml-aam/aamtests/role/__init__.py)
+          git log --oneline -1 "$fix"
+          git diff --name-only --diff-filter=A "$fix~1" "$fix" | tee /dev/stderr | xargs rm -v
+          git status --short
+
+      - name: Install system packages (from tools/docker/Dockerfile)
+        run: |
+          sudo apt-get -qqy update
+          sudo apt-get -qqy install dbus-x11 fluxbox xvfb at-spi2-core gir1.2-atspi-2.0 \
+            libatspi2.0-dev libcairo2-dev libgirepository1.0-dev pkg-config
+
+      - name: Hosts file, certificates, Xvfb, dbus (from tools/ci/run_tc.py)
+        run: |
+          ./wpt make-hosts-file | sudo tee -a /etc/hosts > /dev/null
+          sudo cp tools/certs/cacert.pem /usr/local/share/ca-certificates/cacert.crt
+          sudo update-ca-certificates
+          Xvfb "$DISPLAY" -screen 0 1280x1024x24 &
+          sleep 2
+          fluxbox -display "$DISPLAY" > /dev/null 2>&1 &
+          dbus-launch | grep '^DBUS_SESSION' | tee -a "$GITHUB_ENV"
+
+      - name: System info
+        run: |
+          lsb_release -d
+          python --version
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+          git log --oneline -3
+          find . -path ./_venv3 -prune -o -path '*/aamtests/*__init__.py' -print | sort
+
+      - name: Run all aamtests (one wpt run)
+        run: |
+          mkdir -p out
+          extra=""
+          if [ "${{ matrix.product }}" = "chrome" ]; then extra="--enable-swiftshader"; fi
+          python ./wpt run --yes --no-pause --no-restart-on-unexpected --no-headless --processes 1 \
+            --channel stable --install-browser --install-webdriver $extra \
+            --test-types=aamtest --no-enable-webtransport-h3 \
+            --log-wptreport=out/report.json --log-mach=out/run.log --log-mach-level=info \
+            ${{ matrix.product }} > out/console.txt 2>&1 || echo "wpt exit code: $?" | tee out/exit.txt
+          exit 0
+
+      - name: Summary
+        if: always()
+        run: |
+          python - "${{ matrix.product }} ${{ matrix.variant }}" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, json, sys
+          label = sys.argv[1]
+          try:
+              report = json.load(open("out/report.json"))
+          except Exception as e:
+              print(f"{label}: no report ({e})")
+              sys.exit(0)
+          results = report["results"]
+          counts = collections.Counter(r["status"] for r in results)
+          print(f"### {label}")
+          print(f"- files: {len(results)}; statuses: {dict(sorted(counts.items()))}")
+          print(f"- browser: {report.get('run_info', {}).get('browser_version')}")
+          for r in results:
+              if r["test"].endswith("/role/link.py"):
+                  subs = collections.Counter(s["status"] for s in r["subtests"])
+                  print(f"- `{r['test']}`: {r['status']}, subtests {dict(subs)}, message: {r.get('message')}")
+          with open("out/status-per-file.tsv", "w") as f:
+              for r in sorted(results, key=lambda r: r["test"]):
+                  f.write(f"{r['test']}\t{r['status']}\t{len(r['subtests'])}\n")
+          EOF
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: aamtest-linux-${{ matrix.product }}-${{ matrix.variant }}
+          path: out/
