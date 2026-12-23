@@ -55,7 +55,7 @@ def get_browser_hwnd(product_name: str, pid: int) -> HWND:
     def check_pid(hwnd: HWND, lParam: LPARAM) -> bool:  # noqa: N803
         window_pid = DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
-        if window_pid.value != pid:
+        if window_pid.value != pid or not user32.IsWindowVisible(hwnd):
             # EnumWindows should continue enumerating
             return True
         found.append(hwnd)
