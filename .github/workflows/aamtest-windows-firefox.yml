@@ -1,0 +1,134 @@
+name: "aamtest on Windows: Firefox"
+
+# Runs the accessibility API mapping tests in official en-US Firefox builds on Windows.
+# - 160.0 and 161.0: only form.py (and main.py as a control), around https://bugzilla.mozilla.org/show_bug.cgi?id=2086614
+# - 162.0.2: every file that has a UIA or IA2 test
+# - nightly: every aamtest file, as a CI job without a filter would run them
+
+permissions: {}
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so run on pushes to this branch.
+  push:
+    branches:
+      - ci-aamtest-firefox-windows
+  workflow_dispatch:
+
+jobs:
+  aamtest:
+    if: github.repository != 'web-platform-tests/wpt'
+    name: Firefox ${{ matrix.version }} (${{ matrix.tests }})
+    runs-on: windows-2025
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "160.0"
+            tests: form
+            channel: stable
+            url: https://archive.mozilla.org/pub/firefox/candidates/160.0-candidates/build1/win64/en-US/firefox-160.0.zip
+          - version: "161.0"
+            tests: form
+            channel: stable
+            url: https://archive.mozilla.org/pub/firefox/candidates/161.0-candidates/build1/win64/en-US/firefox-161.0.zip
+          - version: "162.0.2"
+            tests: windows
+            channel: stable
+            url: https://archive.mozilla.org/pub/firefox/candidates/162.0.2-candidates/build1/win64/en-US/firefox-162.0.2.zip
+          - version: nightly
+            tests: all
+            channel: nightly
+            url: https://archive.mozilla.org/pub/firefox/nightly/latest-mozilla-central/firefox-164.0a1.en-US.win64.zip
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Get Firefox and check its signature
+        run: |
+          curl.exe -sSfL --retry 3 -o "$env:RUNNER_TEMP\firefox.zip" "${{ matrix.url }}"
+          if ($LASTEXITCODE) { throw "download failed" }
+          7z x -y "-o$env:RUNNER_TEMP\ff" "$env:RUNNER_TEMP\firefox.zip" | Out-Null
+          foreach ($f in "firefox.exe", "xul.dll") {
+            $s = Get-AuthenticodeSignature "$env:RUNNER_TEMP\ff\firefox\$f"
+            "$f $($s.Status) $($s.SignerCertificate.Subject)"
+            if ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "Mozilla Corporation") { throw "bad signature on $f" }
+          }
+
+      - name: System and browser info
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          & {
+            Get-ComputerInfo -Property OsName, OsVersion, OsBuildNumber | Format-List
+            "display language: $((Get-UICulture).Name)"
+            Get-Content "$env:RUNNER_TEMP\ff\firefox\platform.ini"
+            & "$env:GECKOWEBDRIVER\geckodriver.exe" --version | Select-Object -First 1
+            python --version
+            git log --oneline -2
+          } | Tee-Object -FilePath out/info.txt
+
+      - name: Run the tests (one wpt run)
+        run: |
+          $tests = switch ("${{ matrix.tests }}") {
+            "form" { "core-aam/aamtests/role/form.py", "core-aam/aamtests/role/main.py" }
+            "windows" { git grep -lE "^(async )?def test_(uia|ia2)" -- core-aam/aamtests/role }
+            "all" { "core-aam/", "html-aam/", "mathml-aam/", "aria/" }
+          }
+          "paths: $($tests.Count)"
+          $start = Get-Date
+          # "n": do not install the OpenH264 plugin
+          "n" | python ./wpt run --no-headless --processes 1 --channel ${{ matrix.channel }} --no-restart-on-unexpected `
+            --test-types=aamtest --no-enable-webtransport-h3 `
+            --binary="$env:RUNNER_TEMP\ff\firefox\firefox.exe" --webdriver-binary="$env:GECKOWEBDRIVER\geckodriver.exe" `
+            --log-wptreport=out/report.json --log-mach=out/run.log --log-mach-level=info `
+            firefox $tests *> out/console.txt
+          "wpt exit code: $LASTEXITCODE, minutes: $([math]::Round(((Get-Date) - $start).TotalMinutes, 1))" | Tee-Object -FilePath out/exit.txt
+          Get-Content out/console.txt -Tail 15
+          exit 0
+
+      - name: Summary
+        if: always()
+        shell: python
+        run: |
+          import collections, json, os, sys
+          sys.stdout.reconfigure(encoding="utf-8")
+          lines = ["### Firefox ${{ matrix.version }} (${{ matrix.tests }})"]
+          ok = os.path.exists("out/report.json")
+          if os.path.exists("out/exit.txt"):
+              lines.append("- " + open("out/exit.txt", encoding="utf-8-sig").read().strip())
+          if ok:
+              report = json.load(open("out/report.json", encoding="utf-8"))
+              results = report["results"]
+              log = open("out/run.log", encoding="utf-8", errors="replace").read()
+              lines.append(f"- browser {report['run_info'].get('browser_version')}, files {len(results)}, CRITICAL lines {log.count('CRITICAL')}")
+              lines.append(f"- files: {dict(collections.Counter(r['status'] for r in results))}")
+              count = collections.Counter((s["name"].split("[")[0], s["status"]) for r in results for s in r["subtests"])
+              lines.append("- subtests: " + ", ".join(f"{n} {s} {c}" for (n, s), c in sorted(count.items())))
+              for r in results:
+                  if r["status"] != "OK":
+                      lines.append(f"- `{r['test']}`: **{r['status']}**")
+                  for s in r["subtests"]:
+                      if s["status"] != "PASS":
+                          message = (s.get("message") or "").strip().splitlines()
+                          lines.append(f"- `{r['test']}` {s['name']}: **{s['status']}** {message[0][:150] if message else ''}")
+          else:
+              lines.append("- no report")
+          text = "\n".join(lines)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(text + "\n")
+          sys.exit(0 if ok else 1)
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: aamtest-firefox-${{ matrix.version }}
+          path: out/
