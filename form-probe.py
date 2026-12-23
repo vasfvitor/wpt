@@ -19,8 +19,8 @@ TITLE = "form-probe-2086614"
 FORM_LANDMARK = 80001
 
 
-def radios(prefix, name):
-    return "".join(f'<label><input type=radio name={name} id={prefix}{n}>{prefix}{n}</label>' for n in (1, 2))
+def radios(prefix, name, more=""):
+    return "".join(f'<label><input type=radio name={name} id={prefix}{n}{more}>{prefix}{n}</label>' for n in (1, 2))
 
 
 # The expected values follow HTML: a radio button group never crosses its form owner.
@@ -33,6 +33,9 @@ HTML = f"""<!doctype html><meta charset=utf-8><title>{TITLE}</title>
 <form aria-label=red>{radios("n", "named")}</form><form aria-label=blue>{radios("m", "named")}</form>
 <form aria-label=green>{radios("x", "mixed")}</form><form>{radios("y", "mixed")}</form>
 <form aria-label=alone>{radios("s", "single")}</form>
+<form role=search>{radios("p", "search")}</form><form role=search>{radios("q", "search")}</form>
+<form id=f1></form><form id=f2></form><p>{radios("a", "attr", " form=f1")}</p><p>{radios("b", "attr", " form=f2")}</p>
+<p>{radios("o", "outside")}</p><form>{radios("i", "outside")}</form>
 """
 LANDMARKS = {
     "role_named": ("div role=form with aria-label", FORM_LANDMARK),
@@ -45,6 +48,9 @@ GROUPS = {
     "n": "two named forms, first", "m": "two named forms, second",
     "x": "a named form and an unnamed one: the named", "y": "a named form and an unnamed one: the unnamed",
     "s": "one named form alone (control)",
+    "p": "two forms with role=search, first", "q": "two forms with role=search, second",
+    "a": "form= attribute, first form", "b": "form= attribute, second form",
+    "o": "no form, next to an unnamed form: the ones outside", "i": "no form, next to an unnamed form: the ones inside",
 }
 OPTIONS = {
     # The two preferences wptrunner sets for aamtest (tools/wptrunner/wptrunner/browsers/firefox.py).
