@@ -1,0 +1,144 @@
+name: "aamtest on Windows: IA2 skips hidden windows, before/after"
+
+# Runs the two aamtest files with an IA2 test, in Chrome, Edge and Firefox, with core-aam/aamtests/support/ia2_wrapper.py
+# from upstream ("before") and with the fix ("after"). Nothing else in the checkout changes.
+
+permissions: {}
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so run on pushes to this branch.
+  push:
+    branches:
+      - ci-ia2-skip-hidden-windows
+  workflow_dispatch:
+
+jobs:
+  aamtest:
+    if: github.repository != 'web-platform-tests/wpt'
+    name: ${{ matrix.product }} ${{ matrix.variant }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [chrome, edge, firefox]
+        variant: [before, after]
+    permissions:
+      contents: read
+    env:
+      FIREFOX_URL: https://archive.mozilla.org/pub/firefox/candidates/162.0.2-candidates/build1/win64/en-US/firefox-162.0.2.zip
+      WRAPPER: core-aam/aamtests/support/ia2_wrapper.py
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Use the upstream helper (before)
+        if: matrix.variant == 'before'
+        run: |
+          # The newest commit touching ia2_wrapper.py is the fix; its parent has the upstream file.
+          $fix = git rev-list -n 1 HEAD -- $env:WRAPPER
+          git log --oneline -1 $fix
+          git checkout "$fix~1" -- $env:WRAPPER
+          if ($LASTEXITCODE) { throw "could not restore the upstream helper" }
+
+      - name: Check which helper is used
+        run: |
+          $fixed = [bool](Select-String -Path $env:WRAPPER -Pattern "IsWindowVisible" -Quiet)
+          "helper skips hidden windows: $fixed"
+          if ($fixed -ne ("${{ matrix.variant }}" -eq "after")) { throw "wrong helper for ${{ matrix.variant }}" }
+
+      - name: Get Firefox and check its signature
+        if: matrix.product == 'firefox'
+        run: |
+          curl.exe -sSfL --retry 3 -o "$env:RUNNER_TEMP\firefox.zip" "$env:FIREFOX_URL"
+          if ($LASTEXITCODE) { throw "download failed" }
+          7z x -y "-o$env:RUNNER_TEMP\ff" "$env:RUNNER_TEMP\firefox.zip" | Out-Null
+          foreach ($f in "firefox.exe", "xul.dll") {
+            $s = Get-AuthenticodeSignature "$env:RUNNER_TEMP\ff\firefox\$f"
+            "$f $($s.Status) $($s.SignerCertificate.Subject)"
+            if ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "Mozilla Corporation") { throw "bad signature on $f" }
+          }
+
+      - name: Run the tests
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          git diff HEAD | Out-File out/change.diff
+          switch ("${{ matrix.product }}") {
+            "chrome" {
+              $binary = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+              $driver = Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe"
+            }
+            "edge" {
+              $binary = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+              $driver = Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe"
+            }
+            "firefox" {
+              $binary = "$env:RUNNER_TEMP\ff\firefox\firefox.exe"
+              $driver = Join-Path $env:GECKOWEBDRIVER "geckodriver.exe"
+            }
+          }
+          $role = "core-aam/aamtests/role"
+          # alert.py has no IA2 test: it makes the others run in a later thread. "alone" has an IA2 test in the first thread.
+          $runs = [ordered]@{
+            "1" = "$role/alert.py", "$role/blockquote.py", "$role/link.py"
+            "2" = "$role/alert.py", "$role/blockquote.py", "$role/link.py"
+            "3" = "$role/alert.py", "$role/blockquote.py", "$role/link.py"
+            "alone" = , "$role/blockquote.py"
+          }
+          foreach ($name in $runs.Keys) {
+            $tests = $runs[$name]
+            # "n": do not install the OpenH264 plugin (Firefox).
+            "n" | python ./wpt run --no-headless --processes 1 --channel stable --no-restart-on-unexpected `
+              --test-types=aamtest --no-enable-webtransport-h3 `
+              --binary="$binary" --webdriver-binary="$driver" `
+              --log-wptreport=out/report-$name.json --log-mach=out/run-$name.log --log-mach-level=info `
+              ${{ matrix.product }} @tests *> out/console-$name.txt
+            "run ${name}: wpt exit code $LASTEXITCODE"
+          }
+          exit 0
+
+      - name: Summary
+        if: always()
+        shell: python
+        run: |
+          import json, os, sys
+          sys.stdout.reconfigure(encoding="utf-8")
+          lines = ["### ${{ matrix.product }} ${{ matrix.variant }}"]
+          complete = True
+          for name, expected in (("1", 4), ("2", 4), ("3", 4), ("alone", 1)):
+              try:
+                  with open(f"out/report-{name}.json", encoding="utf-8") as f:
+                      report = json.load(f)
+              except (OSError, ValueError) as e:
+                  lines.append(f"- run {name}: no report ({type(e).__name__})")
+                  complete = False
+                  continue
+              found = [(r["test"].split("/")[-1], s) for r in report["results"]
+                       for s in r["subtests"] if s["name"].startswith("test_ia2")]
+              passed = sum(s["status"] == "PASS" for _, s in found)
+              version = report.get("run_info", {}).get("browser_version")
+              lines.append(f"- run {name} (browser {version}): IA2 **{passed} of {expected}** pass")
+              if len(found) != expected:
+                  lines.append(f"  - {len(found)} IA2 results, expected {expected}")
+                  complete = False
+              for test, s in found:
+                  if s["status"] != "PASS":
+                      message = (s.get("message") or "").strip().splitlines()[:1]
+                      lines.append(f"  - {test} {s['name']} {s['status']}: {message}")
+          text = "\n".join(lines)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(text + "\n")
+          sys.exit(0 if complete else 1)
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ia2-visible-window-${{ matrix.product }}-${{ matrix.variant }}
+          path: out/
