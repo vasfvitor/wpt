@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang=en>
+<meta charset=utf-8>
+<title>required-invalid-probe</title>
+<!-- When does a browser tell a screen reader that an empty required field is invalid? Read by scripts/required-probe.py;
+     it can also be opened by hand and listened to. The last three fields are controls for the measurement. -->
+<style>p { margin: 12px }</style>
+<h1>Required fields</h1>
+<form id=form action="#sent">
+<p><label>Text <input id=text required></label></p>
+<p><label>Long text <textarea id=textarea required></textarea></label></p>
+<p><label>Checkbox <input type=checkbox id=checkbox required></label></p>
+<p><label>Radio <input type=radio name=r id=radio required></label></p>
+<p><label>Select <select id=select required><option value="">choose</option><option value=1>one</option></select></label></p>
+<p><label>Not required <input id=plain></label></p>
+<p><label>Required and filled <input id=filled required value=x></label></p>
+<p><label>Marked invalid with ARIA <input id=marked aria-invalid=true></label></p>
+<p><button id=send>Send</button></p>
+</form>
+<p id=stage role=img aria-label=stage-none></p>
+</html>
