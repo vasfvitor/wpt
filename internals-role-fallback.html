@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>internals-role-fallback</title>
+<h1>Which role is left when the role attribute does not count?</h1>
+
+<!-- my-button gets the role "button" from its ElementInternals; my-plain sets nothing. -->
+<script>
+customElements.define("my-button", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachInternals().role = "button";
+  }
+});
+customElements.define("my-plain", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachInternals();
+  }
+});
+</script>
+
+<!-- Controls. -->
+<div><my-button id="no-role">no role</my-button></div>
+<div><my-button id="link" role="link">link</my-button></div>
+<div><my-button id="foo-link" role="foo link">foo link</my-button></div>
+<div><my-plain id="plain">plain</my-plain></div>
+<div><button id="native-empty" role="">native empty</button></div>
+<div><button id="native-foo" role="foo">native foo</button></div>
+<div><button id="native-none" role="none">native none</button></div>
+
+<!-- No valid role token: "as if no role had been provided". -->
+<div><my-button id="empty" role="">empty</my-button></div>
+<div><my-button id="foo" role="foo">foo</my-button></div>
+<div><my-button id="abstract" role="command">abstract</my-button></div>
+
+<!-- Landmark roles that need a name and have none: the implicit role stays. -->
+<div><my-button id="region" role="region">region</my-button></div>
+<div><my-button id="form" role="form">form</my-button></div>
+
+<!-- none and presentation that must be ignored: the implicit role is exposed. The two cases of wpt#60563. -->
+<div><my-button id="none-focusable" role="none" tabindex="0">none focusable</my-button></div>
+<div><my-button id="presentation-global" role="presentation" aria-haspopup="true">presentation global</my-button></div>
+</html>
