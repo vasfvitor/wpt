@@ -1,0 +1,102 @@
+name: "test262 in wpt: document.all as $262.IsHTMLDDA"
+
+# Fork only. Runs the test262 tests that use $262.IsHTMLDDA before and after resources/test262/test262-provider.js gives them
+# document.all, and once more with a plain object as a control. Three runs of each: a result that changes is not evidence.
+# https://github.com/tc39/test262/blob/main/INTERPRETING.md
+# https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#the-htmlallcollection-interface
+
+permissions: {}
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so run on pushes to this branch.
+  push:
+    branches:
+      - ci-test262-ishtmldda
+  workflow_dispatch:
+
+jobs:
+  run:
+    if: github.repository != 'web-platform-tests/wpt'
+    name: ${{ matrix.product }} ${{ matrix.channel }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - product: firefox
+            channel: stable
+            os: ubuntu-22.04
+            options: --headless
+          - product: firefox
+            channel: nightly
+            os: ubuntu-22.04
+            options: --headless
+          - product: safari
+            channel: stable
+            os: macos-latest
+            options: --kill-safari
+          # Known from a local run: the job checks the workflow itself.
+          - product: chrome
+            channel: stable
+            os: ubuntu-22.04
+            options: --headless
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /wpt
+            /wpt.py
+            /ishtmldda-run.py
+            /docs/
+            /tools/
+            /resources/
+            /common/
+            /infrastructure/
+            /third_party/test262/harness/
+            /third_party/test262/test/annexB/
+            /third_party/test262/test/staging/sm/
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Hosts file
+        run: ./wpt make-hosts-file | sudo tee -a /etc/hosts > /dev/null
+
+      - name: Allow WebDriver in Safari
+        if: matrix.product == 'safari'
+        run: sudo safaridriver --enable
+
+      # Once here, because `wpt run --install-browser` would download it again for each of the nine runs.
+      - name: Install the browser
+        if: matrix.product != 'safari'
+        run: python wpt install --channel ${{ matrix.channel }} ${{ matrix.product }} browser
+
+      - name: Manifest of the files that were checked out
+        run: python wpt manifest --no-download
+
+      - name: Run the tests
+        run: |
+          python ishtmldda-run.py "${{ matrix.product }} ${{ matrix.channel }}" out \
+            run --yes --channel ${{ matrix.channel }} ${{ matrix.options }} ${{ matrix.product }}
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f out/summary.md ]; then cat out/summary.md | tee -a "$GITHUB_STEP_SUMMARY"; fi
+          git status --short
+          if [ ! -f out/summary.md ]; then tail -n 60 out/*-console.txt; fi
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ishtmldda-${{ matrix.product }}-${{ matrix.channel }}
+          path: out/
