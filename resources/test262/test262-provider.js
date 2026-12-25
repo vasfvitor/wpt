@@ -76,6 +76,11 @@ function installAPI(global) {
       throw new Error('Test262 Host API: AbstractModuleSource not available');
     },
 
+    /**
+     * An object with an [[IsHTMLDDA]] internal slot.
+     */
+    IsHTMLDDA: global.document.all,
+
     agent: (function () {
       const workers = [];
       let i32a = null;
